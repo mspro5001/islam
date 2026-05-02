@@ -1,0 +1,69 @@
+name: Build Flutter APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build & Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v3
+
+      - name: Setup Java
+        uses: actions/setup-java@v3
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.19.0' # Update to desired flutter version
+          channel: 'stable'
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Inject Remote Details
+        run: |
+          echo "Replacing application label inside Android Manifest"
+          # In GitHub Actions, you can capture events via github.event.client_payload
+          # sed -i 's/android:label=".*"/android:label="${{ github.event.client_payload.app_name }}"/g' android/app/src/main/AndroidManifest.xml
+          echo "Example injection above to enforce Launcher name changes."
+
+      - name: Replace config.json (Optional)
+        # Here you can curl the JSON from Laravel or overwrite it with a GitHub Secret/Variable if needed.
+        # Example: 
+        # run: echo '${{ secrets.APP_CONFIG_JSON }}' > assets/config.json
+        run: echo "Using default config.json or it should be overwritten before this step."
+
+      - name: Build APK
+        run: flutter build apk --release
+
+      - name: Notify Laravel Engine of Completion
+        env:
+          WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
+          LARAVEL_API_URL: ${{ secrets.LARAVEL_API_URL }}
+        run: |
+          apk_path=$(find build/app/outputs/flutter-apk/ -name "app-release.apk" | head -n 1)
+          # Assuming you upload the APK to GitHub Releases/AWS here and get a download link
+          # For demo purposes we simulate the link
+          DOWNLOAD_URL="https://github.com/${{ github.repository }}/releases/latest/download/app-release.apk"
+          
+          curl -X POST "$LARAVEL_API_URL/api/v1/app-completed/${{ github.event.client_payload.app_id }}" \
+          -H "Authorization: Bearer $WEBHOOK_SECRET" \
+          -H "Content-Type: application/json" \
+          -d "{\"download_url\": \"$DOWNLOAD_URL\"}"
+          echo -e "\nWebhook Sent to Laravel!"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v3
+        with:
+          name: release-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
